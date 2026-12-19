@@ -98,15 +98,21 @@ async function run() {
       (subDeployed ? `\n→ 站点挂在 /${segs[0]}/ 下！CF Pages Functions 只能在域名根路径工作。\n  这正是 Functions 404 的根源。\n  修复: 解压后进入文件夹内部, 对文件夹本身执行部署\n  (wrangler pages deploy . 或 Dashboard 拖拽该文件夹, 而不是它的上级目录)` : ""));
 
     // 1. 前端版本检测
-    const t1 = addItem("① 前端代码版本（是否加载了最新 app.js）");
+    const t1 = addItem("① 前端代码版本（app.js / player.js / inapp-guard.js 是否为最新）");
     try {
-      const r = await fetchInfo("app.js?_=" + ts());
-      const hasBuild = r.body.includes("gz-20261014");
-      const hasHard = r.body.includes("Functions 未生效");
-      frontendOk = r.ok && hasBuild;
-      t1.set(hasBuild ? "✓ 最新" : "⚠ 旧版", hasBuild ? true : null,
-        `HTTP ${r.status} | ${r.ms}ms\n包含新版本标记: ${hasBuild}\n包含错误处理代码: ${hasHard}\n` +
-        (hasBuild ? "" : "→ 浏览器缓存了旧JS或部署的不是新代码。强刷(Ctrl+Shift+R)或重新部署。"));
+      const rApp = await fetchInfo("app.js?_=" + ts());
+      const rPlayer = await fetchInfo("player.js?_=" + ts());
+      const rGuard = await fetchInfo("inapp-guard.js?_=" + ts());
+      const hasBuild = rApp.ok && rApp.body.includes("GzPlayer.mount");
+      const hasPlayer = rPlayer.ok && rPlayer.body.includes("GzPlayer");
+      const hasGuard = rGuard.ok && rGuard.body.includes("MicroMessenger") && rGuard.body.includes("GzInAppGuard");
+      const hasHard = rApp.body.includes("Functions 未生效");
+      frontendOk = hasBuild && hasPlayer && hasGuard;
+      t1.set(frontendOk ? "✓ 最新" : "⚠ 旧版", frontendOk ? true : null,
+        `app.js: HTTP ${rApp.status} | ${rApp.ms}ms | 集成播放器: ${hasBuild} | 错误处理: ${hasHard}\n` +
+        `player.js: HTTP ${rPlayer.status} | ${rPlayer.ms}ms | 含 GzPlayer: ${hasPlayer}\n` +
+        `inapp-guard.js: HTTP ${rGuard.status} | ${rGuard.ms}ms | 微信/QQ 内访问提示: ${hasGuard}\n` +
+        (frontendOk ? "" : "→ 浏览器缓存了旧JS或部署的不是新代码（缺少 player.js / inapp-guard.js / 旧 app.js）。强刷(Ctrl+Shift+R)或重新部署。"));
     } catch (e) { t1.set("✗ 失败", false, String(e)); }
 
     // 2. Functions 探测 (GET /api/health)

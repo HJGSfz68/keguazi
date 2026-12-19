@@ -1,6 +1,6 @@
 /* 嗑瓜子 SPA — hash 路由 */
-/* BUILD: gz-20261019-b7 */
-window.APP_BUILD = window.APP_BUILD || "gz-20261019-b7";
+/* BUILD: gz-20261220-b12 */
+window.APP_BUILD = window.APP_BUILD || "gz-20261220-b12";
 const $app = document.getElementById("app");
 const $input = document.getElementById("searchInput");
 const $form = document.getElementById("searchForm");
@@ -88,6 +88,13 @@ function timeAgo(ts) {
   if (s < 86400 * 7) return Math.floor(s / 86400) + "天前";
   const d = new Date(ts);
   return (d.getMonth() + 1) + "月" + d.getDate() + "日";
+}
+
+/* 集名展示：纯数字补「第 N 集」，已是「第N集/正片/HD」等则原样展示 */
+function epText(name) {
+  const n = String(name == null ? "" : name).trim();
+  if (!n) return "";
+  return /^\d+$/.test(n) ? `第 ${n} 集` : n;
 }
 
 /* ---------- 封面缓存（IndexedDB 存 Blob，本地离线可读） ---------- */
@@ -212,9 +219,12 @@ $form.addEventListener("submit", (e) => {
   location.hash = "#/s/" + encodeURIComponent(kw);
 });
 
-let hls = null;
+let playerInst = null;
 function destroyPlayer() {
-  if (hls) { try { hls.destroy(); } catch {} hls = null; }
+  if (playerInst) {
+    try { playerInst.destroy(); } catch {}
+    playerInst = null;
+  }
 }
 
 let pageState = { destroy: null };
@@ -260,7 +270,7 @@ async function viewHome() {
             <div class="poster"><img loading="lazy" data-pic="${escHtml(h.pic || "")}" data-vid="${h.vod_id}" onerror="this.style.opacity=0"></div>
             <div class="hist-info">
               <div class="hist-name">${escHtml(h.name)}</div>
-              <div class="hist-meta">${h.ep ? "看到第 " + escHtml(h.ep.epName) + " 集 · " : ""}${timeAgo(h.ts)}</div>
+              <div class="hist-meta">${h.ep ? "看到" + escHtml(epText(h.ep.epName)) + " · " : ""}${timeAgo(h.ts)}</div>
             </div>
           </a>
           <span class="hist-del" data-vid="${h.vod_id}" title="删除这条记录">✕</span>
@@ -401,9 +411,11 @@ async function viewPlay(vodId, vurlId, epQ) {
     const i = eps.findIndex((e) => String(e.vurl_id) === String(vurlId));
     if (i >= 0) curIdx = i;
   }
-  const cur = eps[curIdx] || {};
+  let cur = eps[curIdx] || {};
 
-  document.title = (v.vod_name || "播放") + (cur.name ? ` 第${cur.name}集` : "");
+  const vodTitle = (v.vod_name || "").trim();
+  const poster = (v.pic || v.vod_pic) ? imgProxy(v.pic || v.vod_pic) : "";
+  document.title = (v.vod_name || "播放") + (cur.name ? " " + epText(cur.name) : "");
 
   // 写入观看记录（浏览器本地）：记下最后看到的一集，供首页"继续观看"回跳
   // 注意：详情接口海报字段是 pic（搜索列表才叫 vod_pic），两者兜底
@@ -418,23 +430,9 @@ async function viewPlay(vodId, vurlId, epQ) {
   $app.innerHTML = `
     <div class="play-layout">
       <div>
-        <div class="player-box">
-          <video id="player" controls autoplay playsinline></video>
-          <div class="player-tip" id="playerTip">视频加载中…</div>
-        </div>
-        <div class="player-bar">
-          <select id="qualitySel" style="display:none" title="清晰度"><option value="-1">自动</option></select>
-          <select id="speedSel" title="倍速播放">
-            <option value="0.5">0.5x</option>
-            <option value="0.75">0.75x</option>
-            <option value="1">1.0x</option>
-            <option value="1.25">1.25x</option>
-            <option value="1.5">1.5x</option>
-            <option value="2">2.0x</option>
-          </select>
-        </div>
+        <div class="player-box" id="playerBox"></div>
         <div class="detail">
-          <h1>${(v.vod_name || "").trim()} ${cur.name ? `<span style="color:var(--accent);font-size:15px">第 ${cur.name} 集</span>` : ""}</h1>
+          <h1>${(v.vod_name || "").trim()} <span id="playEpLabel" style="color:var(--accent);font-size:15px">${escHtml(epText(cur.name))}</span></h1>
           <div class="sub">
             ${v.vod_scroe ? `<b>评分</b> ${v.vod_scroe}　` : ""}${v.vod_year ? `<b>年份</b> ${v.vod_year}　` : ""}${v.vod_area ? `<b>地区</b> ${v.vod_area}　` : ""}
             ${(v.new_continue || v.vod_continu) ? `<b>进度</b> ${v.new_continue || v.vod_continu}　` : ""}
@@ -452,73 +450,69 @@ async function viewPlay(vodId, vurlId, epQ) {
       </div>
     </div>`;
 
-  // 换集
-  document.querySelectorAll(".ep").forEach((el) =>
-    el.addEventListener("click", () => {
-      const i = Number(el.dataset.i);
-      location.hash = `#/p/${vodId}/${eps[i].vurl_id}`;
-    }));
-
-  // 播放（含清晰度切换 + 倍速记忆）
-  if (!cur.url) return;
-  const video = document.getElementById("player");
-  const tip = document.getElementById("playerTip");
-  const qualitySel = document.getElementById("qualitySel");
-  const speedSel = document.getElementById("speedSel");
-  const src = proxy(cur.url);
-
-  const SPEED_KEY = "gz_playback_rate";
-  const levelLabel = (l) => (l.height ? l.height + "p" : Math.round((l.bitrate || 0) / 1000) + "kbps");
-  const applyRate = () => { video.playbackRate = Number(localStorage.getItem(SPEED_KEY)) || 1; };
-
-  // 倍速：记住用户选择，换集后依然生效
-  speedSel.value = localStorage.getItem(SPEED_KEY) || "1";
-  speedSel.addEventListener("change", () => {
-    const r = Number(speedSel.value) || 1;
-    localStorage.setItem(SPEED_KEY, String(r));
-    video.playbackRate = r;
-  });
-  applyRate();
-
-  if (window.Hls && Hls.isSupported()) {
-    hls = new Hls({ maxBufferLength: 30 });
-    hls.loadSource(src);
-    hls.attachMedia(video);
-    hls.on(Hls.Events.MANIFEST_PARSED, () => {
-      tip.style.display = "none";
-      applyRate();
-      video.play().catch(() => {});
-      // 多码率源才显示清晰度菜单；单码率源（当前源）保持隐藏
-      const lv = hls.levels || [];
-      if (lv.length > 1) {
-        qualitySel.innerHTML = '<option value="-1">自动</option>' +
-          lv.map((l, i) => `<option value="${i}">${levelLabel(l)}</option>`).join("");
-        qualitySel.style.display = "";
-      }
+  // 就地切集：播放器内选集面板 / 上一集下一集 / 自动下一集，以及页面下方的选集网格，
+  // 全部只替换播放器片源并同步周边信息；不重新渲染页面、不回到顶部、不打断全屏
+  const epLabel = document.getElementById("playEpLabel");
+  const switchEpisodeInPlace = (i) => {
+    const e = eps[i];
+    if (!e || i === curIdx) return;
+    if (!e.url) { toast("该集暂无播放地址"); return; }
+    if (!playerInst || typeof playerInst.switchEpisode !== "function") {
+      location.hash = `#/p/${vodId}/${e.vurl_id}`; // 兜底：不支持就地切换时退回路由
+      return;
+    }
+    curIdx = i;
+    cur = e;
+    playerInst.switchEpisode(i, {
+      src: proxy(e.url),
+      poster,
+      title: vodTitle,
+      subtitle: epText(e.name),
+      resumeKey: String(vodId) + ":" + String(e.vurl_id || i),
     });
-    hls.on(Hls.Events.LEVEL_SWITCHED, (_, d) => {
-      // 自动档时在"自动"选项里实时显示当前正在播的档位
-      const l = hls.levels && hls.levels[d.level];
-      if (l && hls.autoLevelEnabled && qualitySel.options[0]) {
-        qualitySel.options[0].textContent = "自动(" + levelLabel(l) + ")";
-      }
+    document.title = (v.vod_name || "播放") + (e.name ? " " + epText(e.name) : "");
+    if (epLabel) epLabel.textContent = epText(e.name) || "";
+    document.querySelectorAll(".ep-list .ep").forEach((el) => {
+      el.classList.toggle("active", Number(el.dataset.i) === i);
     });
-    hls.on(Hls.Events.ERROR, (_, d) => {
-      if (d.fatal) {
-        tip.textContent = "视频加载失败，请稍后重试或换一集";
-        tip.style.display = "flex";
-      }
-    });
-    qualitySel.addEventListener("change", () => {
-      hls.currentLevel = Number(qualitySel.value); // -1 = 回到自动档
-    });
-  } else if (video.canPlayType("application/vnd.apple.mpegurl")) {
-    // Safari 原生 HLS：清晰度由系统接管（菜单保持隐藏），倍速仍可用
-    video.src = src;
-    video.addEventListener("loadedmetadata", () => { tip.style.display = "none"; applyRate(); });
-  } else {
-    tip.textContent = "当前浏览器不支持 HLS 播放";
+    try {
+      saveHistory(vodId, v.vod_name, v.pic || v.vod_pic || "",
+        e.vurl_id ? { vurl_id: String(e.vurl_id), epName: e.name || "正片" } : null);
+    } catch {}
+    // 只替换地址栏 hash（不触发 hashchange / 不重渲染）：刷新或分享仍指向当前集
+    try {
+      history.replaceState(null, "", location.pathname + location.search + "#/p/" + vodId + "/" + e.vurl_id);
+    } catch {}
+  };
+
+  document.querySelectorAll(".ep-list .ep").forEach((el) =>
+    el.addEventListener("click", () => switchEpisodeInPlace(Number(el.dataset.i))));
+
+  // 播放器挂载：自定义播放器接管 .player-box（原生 controls 已移除）
+  const box = document.getElementById("playerBox");
+  if (!cur.url) {
+    box.innerHTML = `<div class="player-tip" style="display:flex">暂无播放地址，请换一集重试</div>`;
+    return;
   }
+  if (!window.GzPlayer) {
+    box.innerHTML = `<div class="player-tip" style="display:flex">播放器脚本未加载（player.js），请强制刷新页面</div>`;
+    return;
+  }
+  destroyPlayer();
+  const epName = (e, i) => {
+    const n = (e && e.name != null ? String(e.name) : "").trim();
+    return n || ("第 " + (i + 1) + " 集");
+  };
+  playerInst = GzPlayer.mount(box, {
+    src: proxy(cur.url),
+    poster,
+    title: vodTitle,
+    subtitle: epText(cur.name),
+    episodes: eps.map((e, i) => ({ name: epName(e, i) })),
+    currentIndex: curIdx,
+    resumeKey: String(vodId) + ":" + String(cur.vurl_id || curIdx),
+    onSelectEpisode: (i) => switchEpisodeInPlace(i),
+  });
 }
 
 render();

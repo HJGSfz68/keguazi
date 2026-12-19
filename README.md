@@ -9,7 +9,21 @@
 
 -   关键词搜索（电影/剧集/动漫/综艺/短剧），海报网格 + 分页
 -   在线播放（hls.js，m3u8 加密流经代理重写可播），全集合集列表（一次拉全 + 逐页兜底）
--   播放器工具条：倍速 0.5x~2.0x（localStorage 记忆，换集不丢）；多码率源自动出现清晰度菜单（当前上游为单码率时隐藏）
+-   微信 / QQ 内置浏览器访问提示（`inapp-guard.js`）：命中 UA 后在页面最上层弹出不可关闭的引导浮层——提示点击右上角「···」选择「在浏览器打开」，避免内置 WebView 限制视频播放、全屏与画中画
+-   **自研自定义播放器 `player.js`**（不再使用浏览器原生 controls）：
+    -   播放控制：中央大播放/重播按钮、播放/暂停、上一集/下一集、自动下一集（播完自动切下一集，最后一集显示重播）
+    -   进度条：点击/拖动跳转、已播 + 缓冲进度显示、悬停时间气泡、拖拽时时间预览
+    -   音量：静音开关 + 音量滑块（记忆上次音量与静音状态）
+    -   倍速：0.5x–2.0x 共 7 档（`Shift+,` / `Shift+.` 微调，记忆跨集生效，兼容旧键 `gz_playback_rate`）
+    -   清晰度：多码率 HLS 源自动出现「自动 + 各档位」菜单，自动档实时显示当前档位，按档位记忆（单码率源隐藏）
+    -   播放列表：播放器内选集面板（当前集高亮、自动滚动定位、点击切集），与页面下方选集网格双向同步；**就地切集**——在播放器内选集 / 上一集 / 下一集（含自动下一集）只替换片源，不重新渲染页面、不跳回顶部、不退出全屏，地址栏 hash 同步替换（刷新/分享仍指向当前集）
+    -   全屏：按钮 / `F` 键（iOS 自动降级为系统全屏），画中画 `P` 键；双击画面为播放/暂停（不再触发全屏）
+    -   画面手势（触摸 / 鼠标通用）：左侧上下滑调亮度（CSS filter，HUD 显示百分比）、右侧上下滑调音量（同步滑块并持久化）、中间左右滑快退/快进（拖动中进度条预览、松手跳转）、单击/双击播放暂停、长按触发 3 秒加速（3×，持续 3 秒自动恢复原倍速；播放器左上角显示「正在3s加速」角标并带倒计时进度条，松手不打断，加速中大幅滑动即取消）
+    -   快捷键：`空格/K` 播放暂停、`←/→` ±5s、`J/L` ±10s、`↑/↓` 音量、`M` 静音、`N/B` 切集、`0-9` 百分比跳转、`E` 播放列表、`?` 快捷键面板、`Esc` 关闭面板
+    -   断点续播：按「影片 + 集」本地记忆播放位置，重进自动续播并提示；播完自动清除
+    -   错误恢复：网络/解码错误自动重试一次，失败显示浮层（重试 / 下一集）
+    -   移动端适配：紧凑控制栏、触摸拖动进度条、控件自动隐藏
+-   播放器倍速/音量/清晰度/进度记忆：localStorage 持久化；观看记录独立保存在 `gz_watch_history`（最多 50 条）
 -   观看记录（浏览器本地 localStorage）：首页「继续观看」一键续播上次那集，封面自动缓存到浏览器本地（IndexedDB，30 天），回首页秒出图；支持单条删除 / 一键清空，最多 50 条
 -   首页热搜词、播放页推荐、图片代理（防盗链绕过）
 - 三层缓存：内存 30min 新鲜 / 6h 陈旧兜底+后台刷新，上游间歇限流时站点仍可用
@@ -55,13 +69,23 @@ wrangler pages dev . --port 8788   # http://localhost:8788
 | 文件 | 职责 | 什么时候动它 |
 |---|---|---|
 | `_worker.js` | 全部后端：AES 加解密、白名单、缓存、m3u8 重写、静态资源服务 | **换源改顶部配置区**；改缓存/代理逻辑 |
-| `app.js` | 前端 SPA：路由、搜索页/结果页/播放页、hls.js 播放 | 上游接口路径/字段名变了才需要改 |
-| `index.html` | SPA 入口 + 顶栏 | 基本不动；改样式引用后要升 `?v=` |
-| `style.css` | 全部样式 | 调布局/配色 |
+| `app.js` | 前端 SPA：路由、搜索页/结果页/播放页、观看记录、在 `viewPlay` 中挂载 `GzPlayer` | 上游接口路径/字段名变了才需要改 |
+| `player.js` | 自研播放器组件（`gzp-1.2.0`）：HLS 装载、自定义控制栏、进度/音量/亮度/倍速/清晰度/播放列表/全屏/快捷键/画面手势/长按 3 秒加速/断点续播/错误重试/就地切集；对外 `GzPlayer.mount(box, opts)`、实例方法 `switchEpisode(i, info)` | 改播放器交互/样式逻辑时 |
+| `inapp-guard.js` | 微信 / QQ 内置浏览器检测与「请使用浏览器打开」引导浮层；自包含样式与交互，仅 `index.html` 在 `<body>` 开头引入 | 改引导文案 / 判定规则时（改后升 `?v=`） |
+| `index.html` | SPA 入口 + 顶栏；依次加载 `inapp-guard.js`、hls.js、`version.js`、`player.js`、`app.js` | 基本不动；改样式引用后要升 `?v=` |
+| `style.css` | 全部样式（含 `.gz-*` 播放器样式） | 调布局/配色 |
 | `version.js` | 构建标记 `APP_BUILD`，诊断页用来识别前端版本 | 每次改前端后同步升版本号 |
 | `debug.html` | 7 项自动诊断页 | 一般不动 |
 | `wrangler.toml` | 声明部署根为 `./` | 不动 |
 | `.assetsignore` | 部署时排除元文件（README 等） | 不动 |
+
+### 播放器接入方式（改播放页看这里）
+
+-   挂载点：`app.js` 的 `viewPlay()` 中 `<div class="player-box" id="playerBox"></div>`，由 `GzPlayer.mount(box, opts)` 接管；旧的原生 `<video controls>` 与 `.player-bar` 下拉框已移除。
+-   入参：`src`（经 `/api/proxy` 包装的 m3u8）、`poster`、`title`、`subtitle`、`episodes`（全集名）、`currentIndex`、`resumeKey`（`vodId:vurlId`，断点续播键）、`onSelectEpisode(i)`（切集回调）。
+-   就地切集：播放器内选集面板、上一集/下一集、播完自动下一集，以及页面下方选集网格，统一调用 `app.js` 的 `switchEpisodeInPlace(i)` → `playerInst.switchEpisode(i, { src, poster, title, subtitle, resumeKey })`；只替换片源（重建 HLS）并同步标题、集标签、选集高亮、观看记录，`history.replaceState` 更新地址栏 hash，不触发 `hashchange` / 不重渲染 / 不滚动页面 / 不打断全屏。
+-   手势：`player.js` 在 `.gz-video` 上处理 Pointer Events（`touch-action: none`），顶部标题渐变层与控制栏不拦截；HUD 元素 `.gz-hud` 显示亮度/音量/进度/快进状态，长按加速时左上角角标 `.gz-boost` 显示「正在3s加速」+ 剩余进度；亮度只作用于当前播放会话（`filter: brightness()`），音量/倍速沿用原有 localStorage 键。
+-   播放器偏好存储键：`gz_playback_rate`（兼容旧版）、`gz_player_volume`、`gz_player_muted`、`gz_player_quality`、`gz_player_positions`。
 
 ## 换源指南（上游网站失效时看这里）
 
@@ -156,9 +180,10 @@ wrangler pages deploy .
 ## 常见问题
 
 - **搜索报 `Unexpected end of JSON input`**：`_worker.js` 没部署上（检查部署根，跑 `/debug.html`）
+- **播放页显示「播放器脚本未加载（player.js）」**：部署时漏了 `player.js`，需把整个文件夹（含 index.html、app.js、player.js、style.css、version.js、_worker.js）一起部署
 - **报「上游接口繁忙」**：上游间歇限流，等几分钟；缓存层会在 6 小时内兜底旧数据
 - **视频黑屏有声音/无声音**：视频 CDN 与 API 网关独立，API 挂了不影响已拿到 m3u8 的播放
-- **改了前端没变化**：`?v=` 没升，浏览器还在用缓存
+- **改了前端没变化**：`?v=` 没升，浏览器还在用缓存；`index.html` 中 `style.css`、`version.js`、`player.js`、`inapp-guard.js`、`app.js` 的 `?v=` 以及 `version.js` / `app.js` 头部 `APP_BUILD` 要同步升
 
 ## License
 
