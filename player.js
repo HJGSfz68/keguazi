@@ -2,7 +2,7 @@
  * 自包含 HTML5 / HLS 播放器（无第三方 UI 依赖）
  * 能力：自定义控制栏 / 拖动与点击进度 / 缓冲显示 / 音量 / 倍速 / 清晰度切换 /
  *       播放列表（选集）/ 全屏 / 画中画 / 快捷键 / 断点续播 / 自动下一集 / 错误重试 /
- *       触摸手势（左亮度 / 右音量 / 横向进度 / 双击播放暂停 / 长按 3 秒加速）/ 就地切集
+ *       触摸手势（左亮度 / 右音量 / 横向进度 / 双击播放暂停 / 按住加速、松手恢复）/ 就地切集
  * 对外暴露：window.GzPlayer.mount(box, opts) -> { destroy(), switchEpisode(i, info) }
  */
 (function (global) {
@@ -42,7 +42,7 @@
     mute: '<svg viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">' + ICON.mute + '</svg>'
   };
   var BRI_MIN = 0.25, BRI_MAX = 1.6;
-  var LP_RATE = 3, LP_SECS = 3, LP_DELAY = 320, TAP_WAIT = 240; // 长按触发：3× 加速，持续 3 秒后自动结束
+  var LP_RATE = 3, LP_DELAY = 320, TAP_WAIT = 240, BOOST_FILL = 3; // 长按触发：按住期间 3× 加速，松手即恢复原倍速
 
   function svg(name) {
     return '<svg class="gz-ico" viewBox="0 0 24 24" aria-hidden="true">' + (ICON[name] || "") + "</svg>";
@@ -202,7 +202,7 @@
             '<li><span><kbd>右侧上下滑</kbd></span><span>调节音量</span></li>',
             '<li><span><kbd>中间左右滑</kbd></span><span>快退 / 快进</span></li>',
             '<li><span><kbd>双击画面</kbd></span><span>播放 / 暂停</span></li>',
-            '<li><span><kbd>长按画面</kbd></span><span>3 秒加速播放（3×，自动结束）</span></li>',
+            '<li><span><kbd>按住画面</kbd></span><span>按住期间 3× 加速播放，松手恢复正常</span></li>',
             '<li><span><kbd>?</kbd></span><span>显示 / 隐藏本面板</span></li>',
             '<li><span><kbd>Esc</kbd></span><span>关闭面板</span></li>',
           '</ul>',
@@ -796,8 +796,8 @@
      * 右侧上下滑：音量
      * 横向滑动：快退 / 快进（松手时提交跳转）
      * 单击 / 双击：播放 / 暂停（双击只切换一次）
-     * 长按：触发 3 秒加速播放（3×），左上角角标「正在3s加速」并带剩余进度条；
-     *       满 3 秒自动恢复原倍速，不写入倍速偏好；松手不打断加速，加速中大幅滑动则取消
+     * 长按：手指按住期间持续 3× 加速播放（左上角角标「正在3s加速」），
+     *       松手立即恢复原倍速，不写入倍速偏好；加速中大幅滑动则取消并恢复
      */
     var G = null; // 当前手势
 
@@ -808,8 +808,9 @@
 
     function updateBoostUI() {
       if (!state.lp) return;
-      var left = Math.max(0, LP_SECS - (Date.now() - state.boostT0) / 1000);
-      if (boostFill) boostFill.style.width = (clamp(left / LP_SECS, 0, 1) * 100).toFixed(1) + "%";
+      // 进度条随按住时长填充（3 秒填满后保持满格，表示仍在加速中）
+      var held = Math.max(0, (Date.now() - state.boostT0) / 1000);
+      if (boostFill) boostFill.style.width = (clamp(held / BOOST_FILL, 0, 1) * 100).toFixed(1) + "%";
     }
 
     function startBoost() {
@@ -825,24 +826,26 @@
       clearInterval(timers.boostTick);
       updateBoostUI();
       timers.boostTick = setInterval(updateBoostUI, 80);
-      clearTimeout(timers.boost);
-      timers.boost = setTimeout(function () { endBoost(false); }, LP_SECS * 1000);
     }
 
+    /* 结束加速并恢复原倍速：松手 / 指针取消 / 大幅滑动 / 暂停切集等都会走到这里 */
     function endBoost(cancelled) {
       if (!state.lp) return;
       clearBoostTimers();
       state.lp = false;
       var advanced = Math.max(0, (video.currentTime || 0) - state.boostStart);
+      var heldMs = Math.max(0, Date.now() - state.boostT0);
       try { video.playbackRate = state.rate; } catch (e) {}
       root.classList.remove("gz-boosting");
       if (boostEl) boostEl.classList.remove("gz-show");
-      if (G && G.mode === "lp") G.mode = "done"; // 手指仍按着时，松手/滑动不再触发其他动作
+      if (boostFill) boostFill.style.width = "0%";
+      if (G && G.mode === "lp") G.mode = "done"; // 取消路径下，后续移动/松手不再触发其他动作
       state.gesture = false;
       if (!cancelled) {
-        showToast("3s 加速结束 · 已前进 " + fmt(advanced));
+        showToast("加速结束（" + (heldMs / 1000).toFixed(1) + "s）· 已前进 " + fmt(advanced));
         showControls();
       }
+      return advanced;
     }
 
     function startLongPress() {
@@ -1006,7 +1009,8 @@
       }
       if (g.mode === "lp") {
         G = null;
-        state.gesture = false; // 松手不打断加速：满 3 秒由定时器自动结束
+        state.gesture = false;
+        endBoost(false); // 手指松开：立即恢复原倍速并汇总本次加速前进量
         return;
       }
       if (g.mode === "seek") {
@@ -1031,6 +1035,7 @@
       if (!G || e.pointerId !== G.id) return;
       clearTimeout(timers.lp); timers.lp = 0;
       if (G.mode === "seek") finishSeek(false);
+      endBoost(true); // 指针被系统取消（来电/切后台等）同样恢复原倍速
       G = null;
       state.gesture = false;
       hideHudNow();
@@ -1058,6 +1063,7 @@
       if (!G || e.pointerId !== G.id) return;
       clearTimeout(timers.lp); timers.lp = 0;
       if (G.mode === "seek") finishSeek(false);
+      endBoost(true); // 捕获丢失（系统打断/元素移除）兜底恢复原倍速
       G = null;
       state.gesture = false;
     });
@@ -1334,6 +1340,7 @@
       showControls();
     });
     video.addEventListener("pause", function () {
+      endBoost(true); // 加速中被动暂停（系统/快捷键）：恢复原倍速，避免恢复播放时仍为 3×
       savePosNow();
       root.classList.remove("gz-buffering");
       syncPlayState();
@@ -1356,7 +1363,7 @@
       syncProgress();
     });
     video.addEventListener("ratechange", function () {
-      if (state.lp) return; // 3 秒加速期间的临时 3× 不写回偏好
+      if (state.lp) return; // 按住加速期间的临时 3× 不写回偏好
       var r = clamp(video.playbackRate || 1, 0.25, 4);
       if (Math.abs(r - state.rate) > 0.001) {
         state.rate = r;
@@ -1373,7 +1380,7 @@
       showError("视频加载失败" + (err && err.message ? "：" + err.message : "，请重试或换一集"));
     });
     video.addEventListener("ended", function () {
-      endBoost(true); // 加速中播到结尾即结束并恢复倍速
+      endBoost(true); // 加速中播到结尾即结束并恢复原倍速
       state.ended = true;
       state.canPlay = true;
       root.classList.remove("gz-buffering", "gz-loading");
@@ -1475,6 +1482,6 @@
   global.GzPlayer = {
     mount: mount,
     fmt: fmt,
-    version: "gzp-1.2.0"
+    version: "gzp-1.3.0"
   };
 })(typeof window !== "undefined" ? window : this);

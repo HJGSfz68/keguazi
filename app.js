@@ -1,6 +1,6 @@
 /* 嗑瓜子 SPA — hash 路由 */
-/* BUILD: gz-20261220-b12 */
-window.APP_BUILD = window.APP_BUILD || "gz-20261220-b12";
+/* BUILD: gz-20261220-b13 */
+window.APP_BUILD = window.APP_BUILD || "gz-20261220-b13";
 const $app = document.getElementById("app");
 const $input = document.getElementById("searchInput");
 const $form = document.getElementById("searchForm");

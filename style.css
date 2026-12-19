@@ -268,7 +268,7 @@ main { max-width: 1280px; margin: 0 auto; padding: 24px; min-height: calc(100vh 
 .gz-boost-ico svg { width: 14px; height: 14px; display: block; }
 .gz-boost-text { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .gz-boost-bar { position: absolute; left: 11px; right: 11px; bottom: 3px; height: 2px; border-radius: 1px; background: rgba(255,255,255,.22); overflow: hidden; }
-.gz-boost-bar i { display: block; height: 100%; width: 100%; border-radius: 1px; background: linear-gradient(90deg, var(--accent), var(--accent2)); }
+.gz-boost-bar i { display: block; height: 100%; width: 0%; border-radius: 1px; background: linear-gradient(90deg, var(--accent), var(--accent2)); transition: width .08s linear; }
 .gz-player.gz-boosting .gz-top { opacity: 0; } /* 加速角标占据左上角时让出标题区 */
 
 /* 控制栏 */

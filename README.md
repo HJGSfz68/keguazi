@@ -18,7 +18,7 @@
     -   清晰度：多码率 HLS 源自动出现「自动 + 各档位」菜单，自动档实时显示当前档位，按档位记忆（单码率源隐藏）
     -   播放列表：播放器内选集面板（当前集高亮、自动滚动定位、点击切集），与页面下方选集网格双向同步；**就地切集**——在播放器内选集 / 上一集 / 下一集（含自动下一集）只替换片源，不重新渲染页面、不跳回顶部、不退出全屏，地址栏 hash 同步替换（刷新/分享仍指向当前集）
     -   全屏：按钮 / `F` 键（iOS 自动降级为系统全屏），画中画 `P` 键；双击画面为播放/暂停（不再触发全屏）
-    -   画面手势（触摸 / 鼠标通用）：左侧上下滑调亮度（CSS filter，HUD 显示百分比）、右侧上下滑调音量（同步滑块并持久化）、中间左右滑快退/快进（拖动中进度条预览、松手跳转）、单击/双击播放暂停、长按触发 3 秒加速（3×，持续 3 秒自动恢复原倍速；播放器左上角显示「正在3s加速」角标并带倒计时进度条，松手不打断，加速中大幅滑动即取消）
+    -   画面手势（触摸 / 鼠标通用）：左侧上下滑调亮度（CSS filter，HUD 显示百分比）、右侧上下滑调音量（同步滑块并持久化）、中间左右滑快退/快进（拖动中进度条预览、松手跳转）、单击/双击播放暂停、长按后**按住即 3× 加速、松手立即恢复正常播放速度**（播放器左上角显示「正在3s加速」角标并带按住时长进度条；加速中大幅滑动即取消并恢复，不写入倍速偏好）
     -   快捷键：`空格/K` 播放暂停、`←/→` ±5s、`J/L` ±10s、`↑/↓` 音量、`M` 静音、`N/B` 切集、`0-9` 百分比跳转、`E` 播放列表、`?` 快捷键面板、`Esc` 关闭面板
     -   断点续播：按「影片 + 集」本地记忆播放位置，重进自动续播并提示；播完自动清除
     -   错误恢复：网络/解码错误自动重试一次，失败显示浮层（重试 / 下一集）
@@ -70,7 +70,7 @@ wrangler pages dev . --port 8788   # http://localhost:8788
 |---|---|---|
 | `_worker.js` | 全部后端：AES 加解密、白名单、缓存、m3u8 重写、静态资源服务 | **换源改顶部配置区**；改缓存/代理逻辑 |
 | `app.js` | 前端 SPA：路由、搜索页/结果页/播放页、观看记录、在 `viewPlay` 中挂载 `GzPlayer` | 上游接口路径/字段名变了才需要改 |
-| `player.js` | 自研播放器组件（`gzp-1.2.0`）：HLS 装载、自定义控制栏、进度/音量/亮度/倍速/清晰度/播放列表/全屏/快捷键/画面手势/长按 3 秒加速/断点续播/错误重试/就地切集；对外 `GzPlayer.mount(box, opts)`、实例方法 `switchEpisode(i, info)` | 改播放器交互/样式逻辑时 |
+| `player.js` | 自研播放器组件（`gzp-1.3.0`）：HLS 装载、自定义控制栏、进度/音量/亮度/倍速/清晰度/播放列表/全屏/快捷键/画面手势/按住加速松手恢复/断点续播/错误重试/就地切集；对外 `GzPlayer.mount(box, opts)`、实例方法 `switchEpisode(i, info)` | 改播放器交互/样式逻辑时 |
 | `inapp-guard.js` | 微信 / QQ 内置浏览器检测与「请使用浏览器打开」引导浮层；自包含样式与交互，仅 `index.html` 在 `<body>` 开头引入 | 改引导文案 / 判定规则时（改后升 `?v=`） |
 | `index.html` | SPA 入口 + 顶栏；依次加载 `inapp-guard.js`、hls.js、`version.js`、`player.js`、`app.js` | 基本不动；改样式引用后要升 `?v=` |
 | `style.css` | 全部样式（含 `.gz-*` 播放器样式） | 调布局/配色 |
@@ -84,7 +84,7 @@ wrangler pages dev . --port 8788   # http://localhost:8788
 -   挂载点：`app.js` 的 `viewPlay()` 中 `<div class="player-box" id="playerBox"></div>`，由 `GzPlayer.mount(box, opts)` 接管；旧的原生 `<video controls>` 与 `.player-bar` 下拉框已移除。
 -   入参：`src`（经 `/api/proxy` 包装的 m3u8）、`poster`、`title`、`subtitle`、`episodes`（全集名）、`currentIndex`、`resumeKey`（`vodId:vurlId`，断点续播键）、`onSelectEpisode(i)`（切集回调）。
 -   就地切集：播放器内选集面板、上一集/下一集、播完自动下一集，以及页面下方选集网格，统一调用 `app.js` 的 `switchEpisodeInPlace(i)` → `playerInst.switchEpisode(i, { src, poster, title, subtitle, resumeKey })`；只替换片源（重建 HLS）并同步标题、集标签、选集高亮、观看记录，`history.replaceState` 更新地址栏 hash，不触发 `hashchange` / 不重渲染 / 不滚动页面 / 不打断全屏。
--   手势：`player.js` 在 `.gz-video` 上处理 Pointer Events（`touch-action: none`），顶部标题渐变层与控制栏不拦截；HUD 元素 `.gz-hud` 显示亮度/音量/进度/快进状态，长按加速时左上角角标 `.gz-boost` 显示「正在3s加速」+ 剩余进度；亮度只作用于当前播放会话（`filter: brightness()`），音量/倍速沿用原有 localStorage 键。
+-   手势：`player.js` 在 `.gz-video` 上处理 Pointer Events（`touch-action: none`），顶部标题渐变层与控制栏不拦截；HUD 元素 `.gz-hud` 显示亮度/音量/进度/快进状态，按住加速时左上角角标 `.gz-boost` 显示「正在3s加速」+ 按住时长进度（3 秒填满）；亮度只作用于当前播放会话（`filter: brightness()`），音量/倍速沿用原有 localStorage 键。
 -   播放器偏好存储键：`gz_playback_rate`（兼容旧版）、`gz_player_volume`、`gz_player_muted`、`gz_player_quality`、`gz_player_positions`。
 
 ## 换源指南（上游网站失效时看这里）
